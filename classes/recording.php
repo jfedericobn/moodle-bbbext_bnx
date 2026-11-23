@@ -18,6 +18,7 @@ namespace bbbext_bnx;
 
 use context_course;
 use mod_bigbluebuttonbn\instance;
+use mod_bigbluebuttonbn\local\connection_resolver;
 use mod_bigbluebuttonbn\local\proxy\recording_proxy;
 use mod_bigbluebuttonbn\recording as base_recording;
 
@@ -205,12 +206,7 @@ class recording extends base_recording {
             return isset($recording->imported) && (int) $recording->imported === 0;
         });
 
-        $recordingids = array_values(array_map(function ($recording) {
-            return $recording->recordingid;
-        }, $nonimported));
-
-        $metadatas = recording_proxy::fetch_recordings($recordingids);
-        $failedids = recording_proxy::fetch_missing_recordings($recordingids);
+        [$metadatas, $failedids] = static::fetch_remote_metadata($nonimported);
 
         foreach ($imported as $recording) {
             if (isset($recording->recordingid, $recording->importeddata)) {
@@ -251,6 +247,90 @@ class recording extends base_recording {
     }
 
     /**
+     * Fetch the metadata of recordings from the server of each recording's activity.
+     *
+     * When mod_bigbluebuttonbn can resolve a server for each activity, recordings are grouped by
+     * server and each group is fetched from its own server. Otherwise every recording is fetched
+     * from the site server, as before.
+     *
+     * @param \stdClass[] $records recording records
+     * @return array two arrays: metadata keyed by recording id, and the recording ids the server failed to return
+     */
+    protected static function fetch_remote_metadata(array $records): array {
+        $metadatas = [];
+        $failedids = [];
+        foreach (static::group_by_activity_connection($records) as $group) {
+            $recordingids = array_values(array_map(function ($recording) {
+                return $recording->recordingid;
+            }, $group['records']));
+            if ($group['connection'] === null) {
+                $metadatas += recording_proxy::fetch_recordings($recordingids);
+                $failed = recording_proxy::fetch_missing_recordings($recordingids);
+            } else {
+                $metadatas += recording_proxy::fetch_recordings($recordingids, $group['connection']);
+                $failed = recording_proxy::fetch_missing_recordings($recordingids, $group['connection']);
+            }
+            $failedids = array_merge($failedids, $failed);
+        }
+        return [$metadatas, $failedids];
+    }
+
+    /**
+     * Group recording records by the server of their activity.
+     *
+     * @param \stdClass[] $records recording records
+     * @return array[] groups, each with a 'connection' (null for the site server on versions without
+     *     per-activity servers) and its 'records'
+     */
+    protected static function group_by_activity_connection(array $records): array {
+        if (empty($records)) {
+            return [];
+        }
+        if (!static::supports_activity_connections()) {
+            return [['connection' => null, 'records' => $records]];
+        }
+        $groups = [];
+        $connections = [];
+        foreach ($records as $id => $record) {
+            $instanceid = (int) $record->bigbluebuttonbnid;
+            if (!array_key_exists($instanceid, $connections)) {
+                $connections[$instanceid] = $instanceid
+                    ? connection_resolver::for_instance($instanceid)
+                    : connection_resolver::site();
+            }
+            $connection = $connections[$instanceid];
+            $key = sha1(implode("\n", [$connection->serverurl, $connection->sharedsecret, $connection->checksumalgorithm]));
+            $groups[$key]['connection'] = $connection;
+            $groups[$key]['records'][$id] = $record;
+        }
+        return array_values($groups);
+    }
+
+    /**
+     * The server of this recording's activity.
+     *
+     * @return \mod_bigbluebuttonbn\local\connection|null null on versions without per-activity servers
+     */
+    protected function get_activity_connection() {
+        if (!static::supports_activity_connections()) {
+            return null;
+        }
+        $instanceid = (int) $this->get('bigbluebuttonbnid');
+        return $instanceid ? connection_resolver::for_instance($instanceid) : connection_resolver::site();
+    }
+
+    /**
+     * Whether mod_bigbluebuttonbn can choose the server for each activity.
+     *
+     * Older Moodle versions use the site server for every activity.
+     *
+     * @return bool
+     */
+    protected static function supports_activity_connections(): bool {
+        return class_exists(connection_resolver::class);
+    }
+
+    /**
      * Batch update the status column for a set of recording ids.
      *
      * Used as a perf optimisation in fetch_records() so that dismissing or
@@ -286,7 +366,12 @@ class recording extends base_recording {
         if (!$this->get('imported')) {
             $metadata = $this->fetch_metadata();
             if ($metadata) {
-                recording_proxy::update_recording($recordingid, $metadata);
+                $connection = $this->get_activity_connection();
+                if ($connection) {
+                    recording_proxy::update_recording($recordingid, $metadata, $connection);
+                } else {
+                    recording_proxy::update_recording($recordingid, $metadata);
+                }
             }
         } else {
             $metadata = $this->metadata;
