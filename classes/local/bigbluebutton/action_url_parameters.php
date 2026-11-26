@@ -26,6 +26,7 @@
 namespace bbbext_bnx\local\bigbluebutton;
 
 use bbbext_bnx\bigbluebuttonbn\mod_instance_helper;
+use bbbext_bnx\hook\meeting_logo;
 use bbbext_bnx\local\helpers\mod_form_helper;
 use bbbext_bnx\local\services\bnx_settings_service;
 
@@ -76,7 +77,7 @@ class action_url_parameters {
      * @return string the logo URL, or an empty string when disabled or unavailable
      */
     private static function get_logo_url(int $instanceid): string {
-        global $OUTPUT;
+        global $DB, $OUTPUT;
 
         if (!mod_form_helper::is_feature_enabled('logo')) {
             return '';
@@ -102,7 +103,15 @@ class action_url_parameters {
         }
 
         $url = $source === 'site_logo' ? $OUTPUT->get_logo_url() : $OUTPUT->get_compact_logo_url();
-        return $url ? $url->out(false) : '';
+        $courseid = $DB->get_field('bigbluebuttonbn', 'course', ['id' => $instanceid]);
+        if (!$courseid) {
+            return $url ? $url->out(false) : '';
+        }
+
+        // Let plugins choose another logo, for example the one of the organisation that owns the course.
+        $hook = new meeting_logo($instanceid, (int) $courseid, $source, $url ? $url->out(false) : '');
+        \core\di::get(\core\hook\manager::class)->dispatch($hook);
+        return $hook->get_url();
     }
 
     /**

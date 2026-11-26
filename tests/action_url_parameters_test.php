@@ -102,6 +102,45 @@ final class action_url_parameters_test extends \advanced_testcase {
     }
 
     /**
+     * Plugins can replace or remove the logo through the meeting_logo hook.
+     */
+    public function test_logo_hook(): void {
+        global $OUTPUT;
+
+        $course = $this->getDataGenerator()->create_course();
+        $bbb = $this->getDataGenerator()->create_module('bigbluebuttonbn', ['course' => $course->id]);
+        set_config('logo_source', 'compact_logo', 'bbbext_bnx');
+        set_config('logo_default', 1, 'bbbext_bnx');
+        set_config('logo_editable', 0, 'bbbext_bnx');
+        set_config('logocompact', 'testcompactlogo.png', 'core_admin');
+        $themeurl = $OUTPUT->get_compact_logo_url()->out(false);
+
+        $received = null;
+        $newurl = 'https://example.com/course-logo.png';
+        $this->redirectHook(
+            \bbbext_bnx\hook\meeting_logo::class,
+            function (\bbbext_bnx\hook\meeting_logo $hook) use (&$received, &$newurl): void {
+                $received = [$hook->instanceid, $hook->courseid, $hook->source, $hook->get_url()];
+                $hook->set_url($newurl);
+            }
+        );
+
+        // The hook receives the activity, its course, the source and the logo of the theme, and can replace it.
+        $this->assertSame($newurl, action_url_parameters::get_parameters('create', $bbb->id)['logo']);
+        $this->assertSame([(int) $bbb->id, (int) $course->id, 'compact_logo', $themeurl], $received);
+
+        // An empty URL removes the logo.
+        $newurl = '';
+        $this->assertArrayNotHasKey('logo', action_url_parameters::get_parameters('create', $bbb->id));
+
+        // The hook is not dispatched when the logo is disabled.
+        $received = null;
+        set_config('logo_default', 0, 'bbbext_bnx');
+        $this->assertArrayNotHasKey('logo', action_url_parameters::get_parameters('create', $bbb->id));
+        $this->assertNull($received);
+    }
+
+    /**
      * Test approval before join parameters.
      *
     * @param bool $enabled Whether BNX Waiting Room behaviour is enabled
