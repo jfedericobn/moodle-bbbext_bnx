@@ -25,7 +25,10 @@
 
 namespace bbbext_bnx;
 
+use bbbext_bnx\hook\register_organisation_providers;
 use bbbext_bnx\local\bigbluebutton\action_url_parameters;
+use bbbext_bnx\local\organisation\organisation;
+use bbbext_bnx\local\organisation\organisation_provider;
 use bbbext_bnx\local\services\bnx_settings_service;
 
 /**
@@ -102,42 +105,80 @@ final class action_url_parameters_test extends \advanced_testcase {
     }
 
     /**
-     * Plugins can replace or remove the logo through the meeting_logo hook.
+     * The logo is the one of the organisation that owns the course of the activity.
      */
-    public function test_logo_hook(): void {
-        global $OUTPUT;
-
+    public function test_logo_of_organisation(): void {
         $course = $this->getDataGenerator()->create_course();
         $bbb = $this->getDataGenerator()->create_module('bigbluebuttonbn', ['course' => $course->id]);
         set_config('logo_source', 'compact_logo', 'bbbext_bnx');
         set_config('logo_default', 1, 'bbbext_bnx');
         set_config('logo_editable', 0, 'bbbext_bnx');
         set_config('logocompact', 'testcompactlogo.png', 'core_admin');
-        $themeurl = $OUTPUT->get_compact_logo_url()->out(false);
 
-        $received = null;
-        $newurl = 'https://example.com/course-logo.png';
-        $this->redirectHook(
-            \bbbext_bnx\hook\meeting_logo::class,
-            function (\bbbext_bnx\hook\meeting_logo $hook) use (&$received, &$newurl): void {
-                $received = [$hook->instanceid, $hook->courseid, $hook->source, $hook->get_url()];
-                $hook->set_url($newurl);
+        // The organisation of every course has this logo, and records which logo sources it is asked for.
+        $state = (object) ['logo' => 'https://example.com/course-logo.png', 'asked' => []];
+        $provider = new class ($state) implements organisation_provider {
+            /**
+             * Create the provider.
+             *
+             * @param \stdClass $state the logo of its organisation, and the logo sources asked for
+             */
+            public function __construct(
+                /** @var \stdClass The logo of its organisation, and the logo sources asked for */
+                private \stdClass $state,
+            ) {
             }
+
+            #[\Override]
+            public function for_course(int $courseid): organisation {
+                return new class ($this->state) extends organisation {
+                    /**
+                     * Create the organisation.
+                     *
+                     * @param \stdClass $state its logo, and the logo sources asked for
+                     */
+                    public function __construct(
+                        /** @var \stdClass Its logo, and the logo sources asked for */
+                        private \stdClass $state,
+                    ) {
+                    }
+
+                    #[\Override]
+                    public function get_id(): string {
+                        return 'test';
+                    }
+
+                    #[\Override]
+                    public function get_name(): string {
+                        return 'Test organisation';
+                    }
+
+                    #[\Override]
+                    public function get_logo_url(string $source): ?\moodle_url {
+                        $this->state->asked[] = $source;
+                        return $this->state->logo === null ? null : new \moodle_url($this->state->logo);
+                    }
+                };
+            }
+        };
+        $this->redirectHook(
+            register_organisation_providers::class,
+            fn(register_organisation_providers $hook) => $hook->add_provider($provider)
         );
 
-        // The hook receives the activity, its course, the source and the logo of the theme, and can replace it.
-        $this->assertSame($newurl, action_url_parameters::get_parameters('create', $bbb->id)['logo']);
-        $this->assertSame([(int) $bbb->id, (int) $course->id, 'compact_logo', $themeurl], $received);
+        // The organisation's logo replaces the one of the theme, for the configured source.
+        $this->assertSame($state->logo, action_url_parameters::get_parameters('create', $bbb->id)['logo']);
+        $this->assertSame(['compact_logo'], $state->asked);
 
-        // An empty URL removes the logo.
-        $newurl = '';
+        // An organisation without a logo gets no logo, rather than the one of the theme.
+        $state->logo = null;
         $this->assertArrayNotHasKey('logo', action_url_parameters::get_parameters('create', $bbb->id));
 
-        // The hook is not dispatched when the logo is disabled.
-        $received = null;
+        // The organisation is not asked when the logo is disabled.
+        $state->asked = [];
         set_config('logo_default', 0, 'bbbext_bnx');
         $this->assertArrayNotHasKey('logo', action_url_parameters::get_parameters('create', $bbb->id));
-        $this->assertNull($received);
+        $this->assertSame([], $state->asked);
     }
 
     /**

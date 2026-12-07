@@ -26,8 +26,9 @@
 namespace bbbext_bnx\local\bigbluebutton;
 
 use bbbext_bnx\bigbluebuttonbn\mod_instance_helper;
-use bbbext_bnx\hook\meeting_logo;
 use bbbext_bnx\local\helpers\mod_form_helper;
+use bbbext_bnx\local\organisation\organisation;
+use bbbext_bnx\local\organisation\organisation_service;
 use bbbext_bnx\local\services\bnx_settings_service;
 
 /**
@@ -77,14 +78,12 @@ class action_url_parameters {
      * @return string the logo URL, or an empty string when disabled or unavailable
      */
     private static function get_logo_url(int $instanceid): string {
-        global $DB, $OUTPUT;
-
         if (!mod_form_helper::is_feature_enabled('logo')) {
             return '';
         }
 
         $source = get_config('bbbext_bnx', 'logo_source');
-        if (!in_array($source, ['site_logo', 'compact_logo'], true)) {
+        if (!in_array($source, [organisation::SOURCE_SITE_LOGO, organisation::SOURCE_COMPACT_LOGO], true)) {
             return '';
         }
 
@@ -102,16 +101,10 @@ class action_url_parameters {
             return '';
         }
 
-        $url = $source === 'site_logo' ? $OUTPUT->get_logo_url() : $OUTPUT->get_compact_logo_url();
-        $courseid = $DB->get_field('bigbluebuttonbn', 'course', ['id' => $instanceid]);
-        if (!$courseid) {
-            return $url ? $url->out(false) : '';
-        }
-
-        // Let plugins choose another logo, for example the one of the organisation that owns the course.
-        $hook = new meeting_logo($instanceid, (int) $courseid, $source, $url ? $url->out(false) : '');
-        \core\di::get(\core\hook\manager::class)->dispatch($hook);
-        return $hook->get_url();
+        // The logo of the organisation that owns the course, not the one of the current user. Without any
+        // organisation provider this is the logo of the theme.
+        $url = organisation_service::get_service()->for_instance($instanceid)->get_logo_url($source);
+        return $url ? $url->out(false) : '';
     }
 
     /**
