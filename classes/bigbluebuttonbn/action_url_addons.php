@@ -17,6 +17,7 @@
 namespace bbbext_bnx\bigbluebuttonbn;
 
 use bbbext_bnx\local\bigbluebutton\action_url_parameters;
+use bbbext_bnx\local\organisation\organisation_parameters;
 
 /**
  * Class action_url_addons
@@ -37,8 +38,6 @@ class action_url_addons extends \mod_bigbluebuttonbn\local\extension\action_url_
      * 'metadata' keys)
      */
     public function execute(string $action = '', array $data = [], array $metadata = [], ?int $instanceid = null): array {
-        unset($data, $metadata);
-
         // Per extension contract: return ONLY the parameters this addon adds, not the full input.
         // This prevents later addons from overwriting our additions when core merges results.
         if (!$instanceid) {
@@ -46,7 +45,15 @@ class action_url_addons extends \mod_bigbluebuttonbn\local\extension\action_url_
         }
 
         $additionaldata = action_url_parameters::get_parameters($action, $instanceid);
+        $additionalmetadata = [];
 
-        return ['data' => $additionaldata, 'metadata' => []];
+        if ($action === 'create') {
+            // Use the domain and name of the organisation that owns the course, not those of whoever starts it.
+            $organisation = organisation_parameters::for_create($instanceid, $data, $metadata);
+            $additionaldata = array_merge($organisation['data'], $additionaldata);
+            $additionalmetadata = $organisation['metadata'];
+        }
+
+        return ['data' => $additionaldata, 'metadata' => $additionalmetadata];
     }
 }

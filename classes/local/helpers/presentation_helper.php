@@ -16,6 +16,8 @@
 
 namespace bbbext_bnx\local\helpers;
 
+use bbbext_bnx\local\organisation\organisation_service;
+
 /**
  * Looks up BNX presentation records and their stored files.
  *
@@ -258,8 +260,6 @@ class presentation_helper {
      * @return array<int, array<string, string>>
      */
     public static function get_presentations_for_ws(int $bigbluebuttonbnid): array {
-        global $CFG;
-
         $files = self::get_files($bigbluebuttonbnid);
         $bnxid = self::get_bnx_id($bigbluebuttonbnid);
         if (empty($files) || $bnxid === null) {
@@ -271,9 +271,11 @@ class presentation_helper {
             return [];
         }
 
+        // BigBlueButton downloads them from the domain of the organisation that owns the course.
+        $wwwroot = organisation_service::get_service()->for_instance($bigbluebuttonbnid)->get_wwwroot();
         $presentations = [];
         foreach ($files as $file) {
-            $url = rtrim($CFG->wwwroot, '/') . '/webservice/rest/server.php?' . http_build_query([
+            $url = $wwwroot . '/webservice/rest/server.php?' . http_build_query([
                 'wsfunction' => presentation_token_helper::SERVICE_NAME,
                 'moodlewsrestformat' => 'json',
                 'fileid' => $file->get_id(),

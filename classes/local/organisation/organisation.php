@@ -59,4 +59,42 @@ abstract class organisation {
      * @return \moodle_url|null the logo, or null when the organisation has no logo for this source
      */
     abstract public function get_logo_url(string $source): ?\moodle_url;
+
+    /**
+     * The address of the site as the organisation uses it, for the URLs BigBlueButton calls back or downloads from.
+     *
+     * By default this is the address of the current request, as it has always been. An organisation with its own
+     * domain on the same site returns that domain instead.
+     *
+     * @return string the address, without a trailing slash
+     */
+    public function get_wwwroot(): string {
+        global $CFG;
+
+        return rtrim($CFG->wwwroot, '/');
+    }
+
+    /**
+     * Move a URL of this site from the address of the current request to the organisation's address.
+     *
+     * URLs of other sites, and all URLs when both addresses are the same, are returned unchanged.
+     *
+     * @param string $url
+     * @return string
+     */
+    public function rebase_url(string $url): string {
+        global $CFG;
+
+        $current = rtrim($CFG->wwwroot, '/');
+        $own = $this->get_wwwroot();
+        if ($own === $current || !str_starts_with($url, $current)) {
+            return $url;
+        }
+        $rest = substr($url, strlen($current));
+        if ($rest !== '' && !in_array($rest[0], ['/', '?', '#'], true)) {
+            // Another site whose address starts the same way, for example https://example.com.au.
+            return $url;
+        }
+        return $own . $rest;
+    }
 }

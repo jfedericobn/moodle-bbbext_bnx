@@ -116,7 +116,7 @@ final class get_file_test extends \advanced_testcase {
      * @return void
      */
     public function test_presentation_urls_use_the_temporary_file_service(): void {
-        global $DB;
+        global $CFG, $DB;
 
         [$bnxid, $file] = $this->create_presentation();
         $presentation = presentation_helper::get_presentation_by_fileid($file->get_id());
@@ -124,6 +124,7 @@ final class get_file_test extends \advanced_testcase {
 
         $this->assertCount(1, $urls);
         $this->assertSame('presentation.pdf', $urls[0]['name']);
+        $this->assertStringStartsWith(rtrim($CFG->wwwroot, '/') . '/webservice/rest/server.php?', $urls[0]['url']);
 
         parse_str((string)parse_url($urls[0]['url'], PHP_URL_QUERY), $params);
         $this->assertSame(presentation_token_helper::SERVICE_NAME, $params['wsfunction']);
@@ -134,6 +135,53 @@ final class get_file_test extends \advanced_testcase {
         $limit = $DB->get_record(presentation_token_helper::TOKENS_TABLE, ['tokenid' => $coretoken->id], '*', MUST_EXIST);
         $this->assertSame($bnxid, (int)$limit->bnxid);
         $this->assertSame(2, (int)$limit->remaininguses);
+    }
+
+    /**
+     * BigBlueButton downloads the presentations from the domain of the organisation that owns the course.
+     *
+     * @return void
+     */
+    public function test_presentation_urls_use_the_organisation_domain(): void {
+        $organisation = new class extends \bbbext_bnx\local\organisation\site_organisation {
+            #[\Override]
+            public function get_id(): string {
+                return 'other';
+            }
+
+            #[\Override]
+            public function get_wwwroot(): string {
+                return 'https://tenant.example.org';
+            }
+        };
+        $provider = new class ($organisation) implements \bbbext_bnx\local\organisation\organisation_provider {
+            /**
+             * Create the provider.
+             *
+             * @param \bbbext_bnx\local\organisation\organisation $organisation the organisation of every course
+             */
+            public function __construct(
+                /** @var \bbbext_bnx\local\organisation\organisation The organisation of every course */
+                private \bbbext_bnx\local\organisation\organisation $organisation,
+            ) {
+            }
+
+            #[\Override]
+            public function for_course(int $courseid): \bbbext_bnx\local\organisation\organisation {
+                return $this->organisation;
+            }
+        };
+        $this->redirectHook(
+            \bbbext_bnx\hook\register_organisation_providers::class,
+            fn(\bbbext_bnx\hook\register_organisation_providers $hook) => $hook->add_provider($provider)
+        );
+
+        [, $file] = $this->create_presentation();
+        $presentation = presentation_helper::get_presentation_by_fileid($file->get_id());
+        $urls = presentation_helper::get_presentations_for_ws((int)$presentation->bigbluebuttonbnid);
+
+        $this->assertCount(1, $urls);
+        $this->assertStringStartsWith('https://tenant.example.org/webservice/rest/server.php?', $urls[0]['url']);
     }
 
     /**
