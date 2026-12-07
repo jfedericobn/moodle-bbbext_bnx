@@ -226,6 +226,10 @@ final class organisation_parameters_test extends \advanced_testcase {
      * The BigBlueButton module sends the organisation's values in the create request it signs.
      */
     public function test_create_request(): void {
+        if (!defined('TEST_MOD_BIGBLUEBUTTONBN_MOCK_SERVER')) {
+            // The module builds its request URLs from the mock server while testing.
+            $this->markTestSkipped('The TEST_MOD_BIGBLUEBUTTONBN_MOCK_SERVER constant must be defined to run this test');
+        }
         $course = $this->getDataGenerator()->create_course();
         $bbb = $this->getDataGenerator()->create_module('bigbluebuttonbn', ['course' => $course->id]);
         $this->use_organisation($this->make_organisation());
