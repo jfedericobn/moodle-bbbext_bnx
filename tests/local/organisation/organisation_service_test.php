@@ -41,7 +41,7 @@ final class organisation_service_test extends \advanced_testcase {
     /**
      * A provider that answers for some courses with an organisation of a given id, and counts the questions.
      *
-     * @param array<int, string> $answers organisation id by course id; other courses are not known
+     * @param array $answers organisation id by course id; other courses are not known
      * @param \stdClass $counter its 'count' is increased at each question
      * @param bool $fail whether the provider fails instead of answering
      * @return organisation_provider
